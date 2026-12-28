@@ -12,6 +12,23 @@
   const HIDDEN = 'data-shomer-text-hidden';
   const PH = 'data-shomer-text-ph';
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'INPUT', 'TEMPLATE', 'SVG', 'CODE', 'PRE']);
+  // A hard reading boundary is not whitespace: a multiword filter must not
+  // match across unrelated blocks. Inline formatting does not invent spaces.
+  const BLOCK_TAGS = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BR', 'DD', 'DETAILS', 'DIV', 'DL', 'DT',
+    'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR',
+    'LI', 'MAIN', 'NAV', 'OL', 'P', 'SECTION', 'SUMMARY', 'TABLE', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR', 'UL']);
+  const TEXT_BREAK = '\u001f';
+  // מטמונים (D71): תקפים עד שהדף משתנה. הצופה מאפס אותם לפני כל סריקה שאחרי שינוי.
+  let boundaryCache = new WeakMap();
+  let checkedFlows = new WeakSet();
+  let joinedCache = new WeakMap();
+  let spacedCache = new WeakMap();
+  function resetCaches() {
+    boundaryCache = new WeakMap();
+    checkedFlows = new WeakSet();
+    joinedCache = new WeakMap();
+    spacedCache = new WeakMap();
+  }
 
   let compiled = T.compile(T.DEFAULTS);
   const host = location.hostname;
@@ -45,8 +62,59 @@
     return false;
   }
 
-  // טקסט של מכולה, עם רווח בין חלקים (textContent מדביק כותרת ופסקה: "המפתהמשנה")
+  function isBoundary(el) {
+    if (el.tagName === 'BR' || el.tagName === 'HR') return true;
+    if (boundaryCache.has(el)) return boundaryCache.get(el);
+    let boundary = BLOCK_TAGS.has(el.tagName);
+    // Respect styled blocks and inline formatting; do not rely on tag names alone.
+    // Cached until the DOM changes (resetCaches).
+    try {
+      const display = getComputedStyle(el).display;
+      if (display && display !== 'none') {
+        boundary = display !== 'inline' && display !== 'contents' && !display.startsWith('ruby');
+      }
+    } catch (_) { /* semantic fallback for unusual/detached nodes */ }
+    boundaryCache.set(el, boundary);
+    return boundary;
+  }
+
+  // Join the actual inline text (e.g. <b>תפ</b>וח) without inserting spaces.
+  // Break at structural or styled block boundaries, including <br> and skipped
+  // subtrees. Keep the same character cap as the previous implementation.
   function textOf(el, max = 6000) {
+    if (max !== 6000) return joinText(el, max);
+    let t = joinedCache.get(el);
+    if (t === undefined) joinedCache.set(el, t = joinText(el, max));
+    return t;
+  }
+  function joinText(el, max) {
+    let out = '';
+    const add = (part) => { out += part.slice(0, Math.max(0, max - out.length)); };
+    const gap = () => { if (out && !out.endsWith(TEXT_BREAK)) add(TEXT_BREAK); };
+    const stack = [{ node: el, exit: false, root: true }];
+    while (stack.length && out.length < max) {
+      const { node, exit, root } = stack.pop();
+      if (exit) { gap(); continue; }
+      if (node.nodeType === 3) { add(node.nodeValue || ''); continue; }
+      if (node.nodeType !== 1 && node.nodeType !== 9 && node.nodeType !== 11) continue;
+      if (node.nodeType === 1 && SKIP_TAGS.has(node.tagName)) { gap(); continue; }
+      const boundary = !root && node.nodeType === 1 && isBoundary(node);
+      if (boundary) { gap(); stack.push({ node, exit: true, root: false }); }
+      for (let i = node.childNodes.length - 1; i >= 0; i--) {
+        stack.push({ node: node.childNodes[i], exit: false, root: false });
+      }
+    }
+    return out.replace(/\s+/gu, ' ').slice(0, max);
+  }
+
+  // אותו טקסט עם רווח בין כל החלקים: רכיבים צמודים שהרווח ביניהם נוצר רק בעיצוב
+  // ("באונס"+"משה כהן") לא יידבקו למילה אחת. חוסמים אם אחת משתי הצורות נתפסת (D71).
+  function spacedTextOf(el) {
+    let t = spacedCache.get(el);
+    if (t === undefined) spacedCache.set(el, t = spaceText(el, 6000));
+    return t;
+  }
+  function spaceText(el, max) {
     const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let out = '', n;
     while ((n = w.nextNode()) && out.length < max) {
@@ -55,6 +123,18 @@
       out += n.nodeValue + ' ';
     }
     return out.replace(/\s+/g, ' ').slice(0, max);
+  }
+
+  // Check the nearest reading flow once per DOM change when a single text node
+  // doesn't match. Never scan the entire body merely to join short fragments.
+  function flowFor(el) {
+    let current = el;
+    while (current && current !== document.body && current !== document.documentElement) {
+      const parent = current.parentElement;
+      if (isBoundary(current) || !parent || parent === document.body || parent === document.documentElement) return current;
+      current = parent;
+    }
+    return null;
   }
 
   // ---------------------------------------------------------------- ההודעה במקום הכתבה
@@ -94,7 +174,7 @@
   function report(d, container) {
     const item = {
       t: Date.now(), url: location.href.slice(0, 300), host, group: d.group, cat: d.cat || '', term: d.term || '',
-      torah: d.torah || 0, snippet: textOf(container, 400).trim(), status: 'pending'
+      torah: d.torah || 0, snippet: textOf(container, 400).replaceAll(TEXT_BREAK, ' ').trim(), status: 'pending'
     };
     try {
       chrome.storage.local.get({ textReports: [] }).then((v) => {
@@ -145,12 +225,38 @@
     const p = tn.parentElement;
     if (!p || SKIP_TAGS.has(p.tagName) || inOurUi(tn)) return;
     const txt = tn.nodeValue;
-    if (!txt || txt.length < 3 || !compiled.any.test(txt)) return;   // מסלול מהיר
-    const container = containerFor(p);
+    if (!txt || !txt.trim()) return;
+    let from = p;
+    if (txt.length < 3 || !compiled.any.test(txt)) {
+      const flow = flowFor(p);
+      if (!flow || checkedFlows.has(flow)) return;
+      checkedFlows.add(flow);
+      if (!compiled.any.test(textOf(flow))) return;
+      from = flow;
+    }
+    const container = containerFor(from);
     const text = textOf(container);
-    if (decided.get(container) === text) return;
-    decided.set(container, text);
-    const d = T.decide(text, host, compiled);
+    const seen = decided.get(container) === text;
+    let d = { action: 'none' };
+    if (!seen) {
+      decided.set(container, text);
+      d = T.decide(text, host, compiled);
+      if (d.action !== 'hide') d = T.decide(spacedTextOf(container), host, compiled);
+    }
+    // כתבה ארוכה מהמכסה של textOf: בודקים את הפסקה עצמה, ופתיחת הכתבה מצטרפת רק לציון "סגנון תורני" (D71).
+    // לא סורקים את כל הכתבה יחד: מראי מקומות רחוקים היו משחררים כתבת חדשות.
+    if (d.action !== 'hide' && text.length >= 5900) {
+      const flow = flowFor(p) || p;
+      const part = textOf(flow);
+      if (flow !== container && decided.get(flow) !== part) {
+        decided.set(flow, part);
+        for (const t of [part, spacedTextOf(flow)]) {
+          if (T.decide(t, host, compiled).action !== 'hide') continue;
+          d = T.decide(t + ' . ' + text, host, compiled);
+          if (d.action === 'hide') break;
+        }
+      }
+    }
     if (d.action === 'none') return;
     if (d.action === 'hide') hide(container, d, text);
   }
@@ -187,15 +293,23 @@
     if (queue.length && !qTimer) qTimer = setTimeout(drain, 0);
   }
   function scan(root) {
+    resetCaches();
     if (paused || !root) return;
     enqueue(root);
     drain();
   }
 
   const observer = new MutationObserver((muts) => {
+    resetCaches();
     for (const m of muts) {
       if (m.type === 'characterData') enqueue(m.target);
-      else for (const n of m.addedNodes) enqueue(n);
+      else {
+        for (const n of m.addedNodes) enqueue(n);
+        if (m.removedNodes.length && m.target.nodeType === 1 && !inOurUi(m.target)) {
+          const flow = flowFor(m.target);
+          if (flow) enqueue(flow);
+        }
+      }
     }
     drain();
   });

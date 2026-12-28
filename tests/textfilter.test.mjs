@@ -157,3 +157,18 @@ test('modeling terms are blocked in visual or fashion contexts, preserving neutr
   const exceptions = T.compile({ ...T.DEFAULTS, exceptions: ['דוגמניות בצילומי אופנה במסגרת המחקר'] });
   assert.equal(T.decide('דוגמניות בצילומי אופנה במסגרת המחקר', 'example.com', exceptions).action, 'exempt');
 });
+
+// D71
+test('brand "ENSO אנסו" is not a hit, the verb still is', () => {
+  for (const text of ['פלטת שבת 75*45.5 ס"מ (כ-6 סירים) - ENSO אנסו (ENS-HP-6) ברקוד 7290120126619', 'פלטת שבת אנסו ENSO']) {
+    assert.equal(T.decide(text, 'www.rami-levy.co.il', C).action, 'none', text);
+  }
+  for (const text of ['השלושה אנסו צעירה בדרום', 'ENSO אנסו פלטה. השלושה אנסו צעירה']) {
+    assert.equal(T.decide(text, 'www.rami-levy.co.il', C).action, 'hide', text);
+  }
+});
+
+test('"אינוס" is hidden, similar words are not', () => {
+  for (const text of ['נאשם באינוס', 'כתב אישום על אינוס קטינה', 'האינוס והתקיפה']) assert.equal(T.decide(text, 'example.com', C).action, 'hide', text);
+  for (const text of ['האנוסים בספרד', 'מינוס בבנק', 'סינוס וקוסינוס']) assert.equal(T.decide(text, 'example.com', C).action, 'none', text);
+});

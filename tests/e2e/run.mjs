@@ -102,6 +102,7 @@ const server = http.createServer(async (req, res) => {
   }
   const file = p === '/' ? path.join(here, 'page.html')
     : p === '/news.html' ? path.join(here, 'news.html')
+    : p === '/split.html' ? path.join(here, 'split.html')
     : p === '/art.html' ? path.join(here, 'art.html')
     : path.join(fixtures, path.basename(p));
   if (!existsSync(file)) { res.writeHead(404); res.end('nope'); return; }
@@ -723,6 +724,16 @@ try {
   await news.waitForTimeout(500);
   const reps = await sw.evaluate(async () => (await chrome.storage.local.get({ textReports: [] })).textReports);
   if (reps.length !== 1 || reps[0].status !== 'pending') { failures++; console.log('✗ text report', JSON.stringify(reps)); } else console.log('✓ text report saved');
+  // D71: מילים מפוצלות בין רכיבים, רכיבים צמודים, וכתבות ארוכות
+  const split = await ctx.newPage();
+  await split.goto(base + 'split.html');
+  await split.waitForTimeout(2500);
+  for (const [id, want, got] of await split.evaluate(() => [...document.querySelectorAll('[data-want]')].map((el) =>
+    [el.id, el.dataset.want === '1', !!el.closest('[data-shomer-text-hidden]') || !!el.querySelector('[data-shomer-text-hidden]')]))) {
+    if (want !== got) { failures++; console.log(`✗ D71 ${id}: expected ${want ? 'hidden' : 'shown'}`); } else console.log(`✓ D71 ${id}`);
+  }
+  await split.close();
+
   const extId = new URL(sw.url()).host;
   const opt = await ctx.newPage();
   await opt.goto(`chrome-extension://${extId}/popup/popup.html`);

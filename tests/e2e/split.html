@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head><meta charset="utf-8"><title>טקסט מפוצל וכתבות ארוכות (D71)</title><style>.g{margin:0 8px}</style></head>
+<body>
+<main>
+  <!-- data-want: 1 = צריך להיות מוסתר -->
+  <article data-want="1" id="s-word"><p>נעצר חשוד בא<b>ונס</b> של צעירה</p></article>
+  <article data-want="1" id="s-phrase"><p>חשד למעשה <b>מגונה</b> בעיר</p></article>
+  <article data-want="1" id="s-glued-author"><div><a href="#">נעצר חשוד באונס</a><span class="g">משה כהן</span></div></article>
+  <article data-want="1" id="s-glued-nav"><div><a class="g" href="#">אונס</a><a class="g" href="#">משטרה</a><a class="g" href="#">חדשות</a></div></article>
+  <article data-want="0" id="s-neutral"><p>מזג <b>האוויר</b> נאה</p></article>
+  <article data-want="0" id="s-paragraphs"><p>היה זה מעשה</p><p>מגונה היה הריח</p></article>
+  <article data-want="0" id="s-mishna"><p>פרק <b>האונס</b> והמפתה</p></article>
+</main>
+<section><div data-want="1" id="s-label"><span class="post-date"><i>היום</i></span> חשד למעשה <b>מגונה</b> בעיר</div></section>
+<script>
+  const filler = '<p>ראש העיר הודיע הבוקר על <b>פתיחת</b> כביש חדש בצפון העיר לאחר עבודות ממושכות.</p>'.repeat(250);
+  const refs = '<p>תנן, אמר רבי, תא שמע. עיין רש"י ותוספות, כתובות דף כט ע"א, גמרא.</p>';
+  const add = (id, want, html) => {
+    const a = document.createElement('article');
+    a.id = id; a.dataset.want = want; a.innerHTML = html;
+    document.querySelector('main').appendChild(a);
+  };
+  add('l-end', 1, filler + '<p>נעצר חשוד באונס של צעירה</p>');
+  add('l-split', 1, filler + '<p>חשד למעשה <b>מגונה</b> בעיר</p>');
+  add('l-refs-below', 1, '<p>נעצר חשוד באונס של צעירה</p>' + filler + refs);
+  add('l-neutral', 0, filler);
+  add('l-mishna', 0, filler + '<p>פרק האונס והמפתה</p>');
+  add('l-torah', 0, refs + filler + '<p>דין אונס בגמרא</p>');
+</script>
+</body>
+</html>
